@@ -33,6 +33,22 @@ private:
     int difficulty;
 };
 
+class TopicAuthorLengthProblem : public Problem {
+public:
+    std::string getQuestion() override;
+    std::string getAnswer() override;
+    std::string getTopic();
+    std::string getAuthor();
+    bool isLong();
+    TopicAuthorLengthProblem(std::string rawProblem);
+private:
+    std::string question;
+    std::string answer;
+    std::string topic;
+    std::string author;
+    bool longProblem;
+};
+
 class ProblemReader {
 public:
     virtual ~ProblemReader() = default;
@@ -40,6 +56,11 @@ public:
 };
 
 class TopicDifficultyProblemReader : public ProblemReader {
+public:
+    std::vector<std::shared_ptr<Problem>> readProblems(std::string filename) override;
+};
+
+class TopicAuthorLengthProblemReader : public ProblemReader {
 public:
     std::vector<std::shared_ptr<Problem>> readProblems(std::string filename) override;
 };
@@ -68,6 +89,24 @@ private:
     int maxCount;
 };
 
+class AuthorCountConstraint : public ProblemConstraint {
+public:
+    AuthorCountConstraint(int minCount, int maxCount);
+    bool isSatisfied(const std::vector<std::shared_ptr<Problem>>& problems) override;
+private:
+    int minCount;
+    int maxCount;
+};
+
+class LongProblemConstraint : public ProblemConstraint {
+public:
+    LongProblemConstraint(int minCount, int maxCount);
+    bool isSatisfied(const std::vector<std::shared_ptr<Problem>>& problems) override;
+private:
+    int minCount;
+    int maxCount;
+};
+
 class ProblemSelector {
 public:
     virtual ~ProblemSelector() = default;
@@ -78,6 +117,14 @@ public:
 };
 
 class ShuffleSelector : public ProblemSelector {
+public:
+    std::vector<std::shared_ptr<Problem>> selectProblems(
+        const std::vector<std::shared_ptr<Problem>>& bank,
+        int numProblems,
+        const std::vector<std::shared_ptr<ProblemConstraint>>& constraints) override;
+};
+
+class SmartSelector : public ProblemSelector {
 public:
     std::vector<std::shared_ptr<Problem>> selectProblems(
         const std::vector<std::shared_ptr<Problem>>& bank,
@@ -99,6 +146,16 @@ public:
 class FancyProblemFormatter : public ProblemFormatter {
 public:
     void writeProblems(std::ofstream& outputFile,  const std::vector<std::shared_ptr<Problem>>& problems) override;
+};
+
+class AnswerKeyProblemFormatter : public ProblemFormatter {
+public:
+    void writeProblems(std::ofstream& outputFile, const std::vector<std::shared_ptr<Problem>>& problems) override;
+};
+
+class LengthAwareProblemFormatter : public ProblemFormatter {
+public:
+    void writeProblems(std::ofstream& outputFile, const std::vector<std::shared_ptr<Problem>>& problems) override;
 };
 
 class HeaderWriter {
