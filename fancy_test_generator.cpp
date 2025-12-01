@@ -1,10 +1,6 @@
-#include <ranges>
-#include <algorithm>
 #include <iostream>
 #include <fstream>
-#include <random>
-#include <map>
-#include <set>
+#include <memory>
 #include "problem.h"
 
 // ****************************************************************************
@@ -37,59 +33,21 @@ std::string CONTENT_HEADER = "fancy_content_header.tex";
 
 // ****************************************************************************
 
-// Check whether a proposed test is valid according to the above constraints.
-bool valid(std::vector<Problem> test, std::set<std::string> topics) {
-    // Initialize metrics
-    int difficulty = 0;
-    std::map<std::string, int> topicCounts;
-    for (std::string topic : topics) {
-        topicCounts[topic] = 0;
-    }
-
-    // Calculate the metrics
-    for (Problem p : test) {
-        difficulty += p.getDifficulty();
-        topicCounts[p.getTopic()] += 1;
-    }
-
-    // Check the metrics
-    if (difficulty < MIN_DIFFICULTY || difficulty > MAX_DIFFICULTY) {
-        return false;
-    }
-    for (std::string topic : topics) {
-        int count = topicCounts[topic];
-        if (count < MIN_TOPIC || count > MAX_TOPIC) {
-            return false;
-        }
-    }
-    return true;
-}
-
-// Given a bank of possible test problems, return randomly-chosen 
-// problems that form a valid test, according to the contraints above.
-std::vector<Problem> testProblems(std::vector<Problem> bank) {
-    // Determine the topics covered on the test
-    std::set<std::string> topics;
-    for (Problem p : bank) {
-        topics.insert(p.getTopic());
-    }
-
-    // Used for random generation
-    std::random_device rd;
-    std::mt19937 gen(rd());
-
-    while (true) {
-        std::shuffle(bank.begin(), bank.end(), gen);
-        std::vector<Problem> testProblems(bank.begin(), bank.begin() + NUM_PROBLEMS);
-        if (valid(testProblems, topics)) {
-            return testProblems;
-        }
-    }
-}
-
 int main() {
-    // Read in problem list and convert to Problem objects
-    std::vector<Problem> bank = Problem::problemList(BANK);
+    // problem reader
+    std::shared_ptr<ProblemReader> reader = std::make_shared<TopicDifficultyProblemReader>();
+    
+    // convert to problem objects
+    std::vector<std::shared_ptr<Problem>> bank = reader->readProblems(BANK);
+
+    // constraints
+    std::vector<std::shared_ptr<ProblemConstraint>> constraints;
+    constraints.push_back(std::make_shared<DifficultyConstraint>(MIN_DIFFICULTY, MAX_DIFFICULTY));
+    constraints.push_back(std::make_shared<TopicCountConstraint>(MIN_TOPIC, MAX_TOPIC));
+
+    // problem selector and select problems
+    std::shared_ptr<ProblemSelector> selector = std::make_shared<ShuffleSelector>();
+    std::vector<std::shared_ptr<Problem>> test = selector->selectProblems(bank, NUM_PROBLEMS, constraints);
 
     // Open the file to write the test to
     std::ofstream outputFile(FILENAME); 
@@ -98,37 +56,15 @@ int main() {
         return 1;
     }
 
-    // Generate the test problems
-    std::vector<Problem> test = testProblems(bank);
+    // header writer and write header
+    std::shared_ptr<HeaderWriter> headerWriter = 
+        std::make_shared<FancyHeaderWriter>(TEX_HEADER, CONTENT_HEADER, CLASS, TERM, 
+                                           EXAM, TIME, TITLE, FORM, NUM_PROBLEMS);
+    headerWriter->writeHeader(outputFile);
 
-    // Write the tex header to the file
-    outputFile << "\\input{" << TEX_HEADER << "}\n";
-
-    // Include the manually-entered information
-    outputFile << "\\newcommand{\\class}{" << CLASS << "}\n";
-    outputFile << "\\newcommand{\\term}{" << TERM << "}\n";
-    outputFile << "\\newcommand{\\examno}{" << EXAM << "}\n";
-    outputFile << "\\newcommand{\\dayeve}{" << TIME << "}\n";
-    outputFile << "\\newcommand{\\formletter}{" << FORM << "}\n";
-    outputFile << "\\newcommand{\\numproblems}{" << NUM_PROBLEMS << " }\n";
-    outputFile << "\\newcommand{\\testtitle}{" << TITLE << "}\n";
-
-    // Write the content header to the file
-    outputFile << "\\input{" << CONTENT_HEADER << "}\n";
-
-    // Write the problems to the file
-    int problem_number = 1;
-    for (Problem problem : test) {
-        if (problem_number % 2 == 1) {       // Start a new page before 
-            outputFile << "\\pagebreak\n\n"; // each odd-numbered problem
-        } else {                                 // Insert blank space before
-            outputFile << "\\vspace{350pt}\n\n"; // each even-numbered problem
-        }
-        outputFile << "\\item\\begin{tabular}[t]{p{5in} p{.3in} p{.8in}}\n";
-        outputFile << problem.getQuestion();
-        outputFile << "& & \\arabic{enumi}.\\hrulefill\n\\end{tabular}\n";
-        problem_number += 1;
-    }
+    // problem formatter and write problems
+    std::shared_ptr<ProblemFormatter> formatter = std::make_shared<FancyProblemFormatter>();
+    formatter->writeProblems(outputFile, test);
 
     // End the file
     outputFile << "\\end{enumerate}\n\\end{document}";

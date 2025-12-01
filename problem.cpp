@@ -2,10 +2,13 @@
 #include <fstream>
 #include <sstream>
 #include <regex>
+#include <algorithm>
+#include <random>
+#include <map>
 #include "problem.h"
 
 // Split the string <s> at every occurence of the delimiter <del>.
-std::vector<std::string> split(std::string s, std::string del) {
+static std::vector<std::string> split(std::string s, std::string del) {
     std::vector<std::string> v;
     int start = 0;
     for (int end = s.find(del, start); end != std::string::npos; end = s.find(del, start)) {
@@ -19,12 +22,12 @@ std::vector<std::string> split(std::string s, std::string del) {
 std::string FORMAT = "^([\\s\\S]*)\\\\answer\\{([\\s\\S]*)\\}[\\s\\S]*\\\\topic\\{(.*)\\}[\\s\\S]*\\\\difficulty\\{(.*)\\}";
 std::regex re(FORMAT);
 
-std::string Problem::getQuestion() {return question;}
-std::string Problem::getAnswer() {return answer;}
-std::string Problem::getTopic() {return topic;}
-int Problem::getDifficulty() {return difficulty;}
+std::string TopicDifficultyProblem::getQuestion() {return question;}
+std::string TopicDifficultyProblem::getAnswer() {return answer;}
+std::string TopicDifficultyProblem::getTopic() {return topic;}
+int TopicDifficultyProblem::getDifficulty() {return difficulty;}
 
-Problem::Problem(std::string rawProblem) {
+TopicDifficultyProblem::TopicDifficultyProblem(std::string rawProblem) {
     std::smatch match;
     if (!std::regex_search(rawProblem, match, re) == true) {
         std::cerr << "Invalid problem: " << rawProblem;
@@ -35,8 +38,8 @@ Problem::Problem(std::string rawProblem) {
     topic = match.str(3);
     difficulty = std::stoi(match.str(4));
 }
-std::vector<Problem> Problem::problemList(std::string filename) {
-    // Read problems from file
+
+std::vector<std::shared_ptr<Problem>> TopicDifficultyProblemReader::readProblems(std::string filename) {
     std::ifstream file(filename);
     if (!file.is_open()) {
         std::cerr << "Error opening the problem list" << std::endl;
@@ -46,15 +49,128 @@ std::vector<Problem> Problem::problemList(std::string filename) {
     buffer << file.rdbuf();
     std::string str = buffer.str();
 
-    // Split into individual problems, throw out header at beginning
     std::vector<std::string> problemStrings = split(str, "\\item");
     problemStrings.erase(problemStrings.begin());
 
-    // Convert strings to Problems
-    std::vector<Problem> problems = {};
+    std::vector<std::shared_ptr<Problem>> problems = {};
     for (std::string problemString : problemStrings) {
-        Problem problem(problemString);
+        auto problem = std::make_shared<TopicDifficultyProblem>(problemString);
         problems.push_back(problem);
     }
     return problems;
+}
+
+DifficultyConstraint::DifficultyConstraint(int minDifficulty, int maxDifficulty)
+    : minDifficulty(minDifficulty), maxDifficulty(maxDifficulty) {}
+
+bool DifficultyConstraint::isSatisfied(const std::vector<std::shared_ptr<Problem>>& problems) {
+    int totalDifficulty = 0;
+    for (const auto& p : problems) {
+        auto tdp = std::dynamic_pointer_cast<TopicDifficultyProblem>(p);
+        if (tdp) {
+            totalDifficulty += tdp->getDifficulty();
+        }
+    }
+    return totalDifficulty >= minDifficulty && totalDifficulty <= maxDifficulty;
+}
+
+TopicCountConstraint::TopicCountConstraint(int minCount, int maxCount)
+    : minCount(minCount), maxCount(maxCount) {}
+
+bool TopicCountConstraint::isSatisfied(const std::vector<std::shared_ptr<Problem>>& problems) {
+    std::map<std::string, int> topicCounts;
+    for (const auto& p : problems) {
+        auto tdp = std::dynamic_pointer_cast<TopicDifficultyProblem>(p);
+        if (tdp) {
+            topicCounts[tdp->getTopic()]++;
+        }
+    }
+    
+    for (const auto& [topic, count] : topicCounts) {
+        if (count < minCount || count > maxCount) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::vector<std::shared_ptr<Problem>> ShuffleSelector::selectProblems(
+    const std::vector<std::shared_ptr<Problem>>& bank,
+    int numProblems,
+    const std::vector<std::shared_ptr<ProblemConstraint>>& constraints) {
+    
+    std::random_device rd;
+    std::mt19937 gen(rd());
+    
+    std::vector<std::shared_ptr<Problem>> mutableBank = bank;
+    
+    while (true) {
+        std::shuffle(mutableBank.begin(), mutableBank.end(), gen);
+        std::vector<std::shared_ptr<Problem>> selected(
+            mutableBank.begin(), 
+            mutableBank.begin() + numProblems);
+        
+        bool allSatisfied = true;
+        for (const auto& constraint : constraints) {
+            if (!constraint->isSatisfied(selected)) {
+                allSatisfied = false;
+                break;
+            }
+        }
+        
+        if (allSatisfied) {
+            return selected;
+        }
+    }
+}
+
+void SimpleProblemFormatter::writeProblems(std::ofstream& outputFile, 
+                                          const std::vector<std::shared_ptr<Problem>>& problems) {
+    for (const auto& problem : problems) {
+        outputFile << "\\item " << problem->getQuestion() << "\n";
+    }
+}
+
+void FancyProblemFormatter::writeProblems(std::ofstream& outputFile, 
+                                         const std::vector<std::shared_ptr<Problem>>& problems) {
+    int problem_number = 1;
+    for (const auto& problem : problems) {
+        if (problem_number % 2 == 1) {
+            outputFile << "\\pagebreak\n\n";
+        } else {
+            outputFile << "\\vspace{350pt}\n\n";
+        }
+        outputFile << "\\item\\begin{tabular}[t]{p{5in} p{.3in} p{.8in}}\n";
+        outputFile << problem->getQuestion();
+        outputFile << "& & \\arabic{enumi}.\\hrulefill\n\\end{tabular}\n";
+        problem_number += 1;
+    }
+}
+
+SimpleHeaderWriter::SimpleHeaderWriter(std::string texHeader, std::string contentHeader, std::string title)
+    : texHeader(texHeader), contentHeader(contentHeader), title(title) {}
+
+void SimpleHeaderWriter::writeHeader(std::ofstream& outputFile) {
+    outputFile << "\\input{" << texHeader << "}\n";
+    outputFile << "\\newcommand{\\testtitle}{" << title << "}\n";
+    outputFile << "\\input{" << contentHeader << "}\n";
+}
+
+FancyHeaderWriter::FancyHeaderWriter(std::string texHeader, std::string contentHeader,
+                                     std::string className, std::string term, std::string exam,
+                                     std::string time, std::string title, std::string form,
+                                     int numProblems)
+    : texHeader(texHeader), contentHeader(contentHeader), className(className),
+      term(term), exam(exam), time(time), title(title), form(form), numProblems(numProblems) {}
+
+void FancyHeaderWriter::writeHeader(std::ofstream& outputFile) {
+    outputFile << "\\input{" << texHeader << "}\n";
+    outputFile << "\\newcommand{\\class}{" << className << "}\n";
+    outputFile << "\\newcommand{\\term}{" << term << "}\n";
+    outputFile << "\\newcommand{\\examno}{" << exam << "}\n";
+    outputFile << "\\newcommand{\\dayeve}{" << time << "}\n";
+    outputFile << "\\newcommand{\\formletter}{" << form << "}\n";
+    outputFile << "\\newcommand{\\numproblems}{" << numProblems << " }\n";
+    outputFile << "\\newcommand{\\testtitle}{" << title << "}\n";
+    outputFile << "\\input{" << contentHeader << "}\n";
 }
